@@ -9,13 +9,12 @@ import (
 	"time"
 )
 
-// Task is a single to-do item. Note is the free-text shown in the details pane.
+// Task is a single to-do item. Older files may also hold "category" and
+// "note" fields; they are ignored when read.
 type Task struct {
 	ID          int        `json:"id"`
 	Description string     `json:"description"`
-	Category    string     `json:"category"`
 	Project     string     `json:"project"`
-	Note        string     `json:"note"`
 	Done        bool       `json:"done"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
@@ -144,8 +143,10 @@ func writeJSON(path string, v any) error {
 }
 
 // archiveFile is the on-disk shape of the done file.
+// Entries are kept as raw JSON so tasks archived by older versions keep every
+// field they were written with.
 type archiveFile struct {
-	Tasks []Task `json:"tasks"`
+	Tasks []json.RawMessage `json:"tasks"`
 }
 
 func (s *Store) DoneCount() int {
@@ -183,7 +184,13 @@ func (s *Store) Archive() (int, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return 0, err
 		}
-		archive.Tasks = append(archive.Tasks, done...)
+		for _, t := range done {
+			raw, err := json.Marshal(t)
+			if err != nil {
+				return 0, err
+			}
+			archive.Tasks = append(archive.Tasks, raw)
+		}
 		if err := writeJSON(s.donePath, archive); err != nil {
 			return 0, err
 		}
@@ -221,18 +228,18 @@ func (s *Store) Delete(id int) {
 func demoStore() *Store {
 	s := &Store{NextID: 1}
 	samples := []Task{
-		{Description: "Write Q4 project status report", Category: "Work", Project: "Harbour Office", Note: "Summarise progress per discipline.\n\nInclude:\n- updated drawing list\n- open issues from the last coordination meeting\n- revised delivery dates"},
-		{Description: "Review section drawings A-301 to A-305", Category: "Work", Project: "Harbour Office", Note: "Check levels against the structural model and confirm ceiling heights in the lobby."},
-		{Description: "Send neighbour notification", Category: "Work", Project: "Cabin Extension", Note: "Use the standard form. Attach site plan and elevations. Keep the receipt for the application."},
-		{Description: "Prepare dispensation request", Category: "Work", Project: "Cabin Extension", Note: "Distance to boundary is 3.2 m; argue from the existing building line."},
-		{Description: "Book dentist appointment", Category: "Personal", Project: "", Note: ""},
-		{Description: "Renew car insurance", Category: "Personal", Project: "Admin", Note: "Compare at least three offers before renewing. Current policy expires at the end of the month."},
-		{Description: "Buy winter tyres", Category: "Personal", Project: "Admin", Note: "Size 225/55 R17."},
-		{Description: "Plan weekend ski trip", Category: "Personal", Project: "Trips", Note: "Check avalanche forecast on Thursday evening. Bring the spare headlamp."},
-		{Description: "Read chapter 4 of the Go book", Category: "Learning", Project: "Go", Note: "Interfaces and embedding. Do the exercises at the end."},
-		{Description: "Build a TUI with Bubble Tea", Category: "Learning", Project: "Go", Note: "Model, Update, View. Start with the list, then add the details pane."},
-		{Description: "Back up laptop", Category: "Chores", Project: "", Note: "Full disk backup to the external drive."},
-		{Description: "Clean the garage", Category: "Chores", Project: "House", Note: ""},
+		{Description: "Write Q4 project status report", Project: "Harbour Office"},
+		{Description: "Review section drawings A-301 to A-305", Project: "Harbour Office"},
+		{Description: "Send neighbour notification", Project: "Cabin Extension"},
+		{Description: "Prepare dispensation request", Project: "Cabin Extension"},
+		{Description: "Book dentist appointment", Project: ""},
+		{Description: "Renew car insurance", Project: "Admin"},
+		{Description: "Buy winter tyres", Project: "Admin"},
+		{Description: "Plan weekend ski trip", Project: "Trips"},
+		{Description: "Read chapter 4 of the Go book", Project: "Go"},
+		{Description: "Build a TUI with Bubble Tea", Project: "Go"},
+		{Description: "Back up laptop", Project: ""},
+		{Description: "Clean the garage", Project: "House"},
 	}
 	now := time.Now()
 	for i, t := range samples {

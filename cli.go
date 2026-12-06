@@ -6,47 +6,43 @@ import (
 	"strings"
 )
 
-const addUsage = `usage: gsd add <description> [@category] [+project]
+const addUsage = `usage: gsd add <description> [+project]
 
-  gsd add Buy milk @Personal +Groceries
-  gsd add "Fix the gate @Chores +House"            (whole line quoted)
-  gsd add Review drawings @Work "+Harbour Office"  (quote a tag with spaces)
+  gsd add Buy milk +Groceries
+  gsd add "Fix the gate +House"                  (whole line quoted)
+  gsd add Review drawings "+Harbour Office"      (quote a project with spaces)
 
-@ sets the category and + sets the project. They can appear anywhere.
-Existing categories and projects are matched without regard to case.`
++ sets the project and can appear anywhere.
+Existing projects are matched without regard to case.`
 
 // parseAdd turns the words after "gsd add" into a task. A shell argument
-// that starts with @ or + is a tag in full, so "+Harbour Office" (quoted)
-// keeps its space. Other arguments are split on whitespace and any word
-// starting with @ or + inside them is a tag too, so the whole line can be
-// passed as one quoted string. A lone "@" or "+" is ordinary text.
+// that starts with + is the project in full, so "+Harbour Office" (quoted)
+// keeps its space. Other arguments are split on whitespace and a word
+// starting with + inside them is the project too, so the whole line can be
+// passed as one quoted string. A lone "+" is ordinary text.
 func parseAdd(args []string) (Task, error) {
 	var t Task
 	var words []string
 
-	tag := func(word string) bool {
-		if len(word) < 2 {
+	project := func(word string) bool {
+		if len(word) < 2 || word[0] != '+' {
 			return false
 		}
 		value := strings.TrimSpace(word[1:])
-		switch word[0] {
-		case '@':
-			t.Category = value
-		case '+':
-			t.Project = value
-		default:
+		if value == "" {
 			return false
 		}
-		return value != ""
+		t.Project = value
+		return true
 	}
 
 	for _, arg := range args {
 		arg = strings.TrimSpace(arg)
-		if tag(arg) {
+		if project(arg) {
 			continue
 		}
 		for _, w := range strings.Fields(arg) {
-			if !tag(w) {
+			if !project(w) {
 				words = append(words, w)
 			}
 		}
@@ -60,7 +56,7 @@ func parseAdd(args []string) (Task, error) {
 }
 
 // matchExisting returns the spelling already in use for value, ignoring
-// case, so "@work" lands in the existing "Work" category.
+// case, so "+harbour office" lands in the existing "Harbour Office".
 func matchExisting(value string, existing []string) string {
 	for _, e := range existing {
 		if strings.EqualFold(e, value) {
@@ -76,12 +72,10 @@ func runAdd(store *Store, args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var cats, projs []string
+	var projs []string
 	for _, x := range store.Tasks {
-		cats = append(cats, x.Category)
 		projs = append(projs, x.Project)
 	}
-	t.Category = matchExisting(t.Category, cats)
 	t.Project = matchExisting(t.Project, projs)
 
 	id := store.Add(t)
@@ -90,9 +84,6 @@ func runAdd(store *Store, args []string) (string, error) {
 	}
 
 	msg := fmt.Sprintf("Added task %d: %s", id, t.Description)
-	if t.Category != "" {
-		msg += "  @" + t.Category
-	}
 	if t.Project != "" {
 		msg += "  +" + t.Project
 	}

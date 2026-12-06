@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func key(s string) tea.KeyMsg {
@@ -63,13 +64,13 @@ func checkFrame(t *testing.T, m *model, w, h int) string {
 }
 
 func TestLayoutSizes(t *testing.T) {
-	for _, size := range [][2]int{{120, 40}, {80, 24}, {70, 18}, {200, 60}} {
+	for _, size := range [][2]int{{120, 40}, {80, 24}, {70, 22}, {200, 60}} {
 		m := newTestModel(t, size[0], size[1])
 		view := checkFrame(t, m, size[0], size[1])
 		if size[0] == 120 {
 			t.Log("\n" + view)
 		}
-		press(m, "c")
+		press(m, "p")
 		checkFrame(t, m, size[0], size[1])
 		press(m, "esc", "n")
 		checkFrame(t, m, size[0], size[1])
@@ -93,32 +94,24 @@ func TestFuzzySearch(t *testing.T) {
 	}
 }
 
-func TestCategoryAndProjectFilter(t *testing.T) {
+func TestProjectFilter(t *testing.T) {
 	m := newTestModel(t, 120, 40)
 
-	press(m, "c") // items sorted: Chores, Learning, Personal, Work
-	press(m, "j", " ", "enter")
-	for _, i := range m.visible {
-		if c := m.store.Tasks[i].Category; c != "Learning" {
-			t.Errorf("category filter let through %q", c)
-		}
-	}
-	if len(m.visible) != 2 {
-		t.Errorf("want 2 Learning tasks, got %d", len(m.visible))
-	}
-	if !strings.Contains(m.View(), "Category: Learning") {
-		t.Error("filters box does not show the active category")
+	press(m, "c") // categories are gone: c does nothing
+	if m.mode != modeList {
+		t.Fatal("c should no longer open a picker")
 	}
 
-	press(m, "a")
-	if len(m.visible) != len(m.store.Tasks) {
-		t.Errorf("a did not clear filters: %d shown", len(m.visible))
+	press(m, "p") // (none), Admin, Cabin Extension, Go, ...
+	if !strings.Contains(m.View(), "Filter: projects") {
+		t.Error("project picker modal not shown")
 	}
-
-	press(m, "p") // (none), Admin, Cabin Extension, ...
 	press(m, "j", " ", "j", " ", "enter")
 	if len(m.visible) != 4 {
 		t.Errorf("want 4 tasks in Admin + Cabin Extension, got %d", len(m.visible))
+	}
+	if !strings.Contains(m.View(), "Projects: 2 selected") {
+		t.Error("filters box does not show the active projects")
 	}
 
 	press(m, "o")
@@ -126,6 +119,24 @@ func TestCategoryAndProjectFilter(t *testing.T) {
 		if m.store.Tasks[i].Done {
 			t.Error("open-only filter let through a done task")
 		}
+	}
+
+	press(m, "a")
+	if len(m.visible) != len(m.store.Tasks) {
+		t.Errorf("a did not clear filters: %d shown", len(m.visible))
+	}
+}
+
+func TestListFillsWidth(t *testing.T) {
+	m := newTestModel(t, 120, 40)
+	v := m.View()
+	if strings.Contains(v, "Details") || strings.Contains(v, "Category") {
+		t.Error("details pane or category column still shown")
+	}
+	lines := strings.Split(v, "\n")
+	list := lines[headerH+topH] // top border of the task list
+	if w := lipgloss.Width(list); w != 120 || !strings.HasSuffix(ansi.Strip(list), "╮") {
+		t.Errorf("task list box is %d wide, want the full 120", w)
 	}
 }
 
@@ -141,28 +152,20 @@ func TestEditingPersists(t *testing.T) {
 	press(m, "n")
 	typeText(m, "Call the plumber")
 	press(m, "tab")
-	typeText(m, "Chores")
-	press(m, "tab")
 	typeText(m, "House")
-	press(m, "tab")
-	typeText(m, "Leak under the sink")
-	press(m, "ctrl+s")
+	press(m, "enter") // enter on the last field saves
 
 	if m.mode != modeList || len(store.Tasks) != 1 {
 		t.Fatalf("task not created: mode=%d tasks=%d", m.mode, len(store.Tasks))
 	}
 	press(m, " ") // mark done
-	if !strings.Contains(m.View(), "Leak under the sink") {
-		t.Error("details pane does not show the note")
-	}
 
 	reloaded, err := LoadStore(path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := reloaded.Tasks[0]
-	if got.Description != "Call the plumber" || got.Category != "Chores" || got.Project != "House" ||
-		got.Note != "Leak under the sink" || !got.Done {
+	if got.Description != "Call the plumber" || got.Project != "House" || !got.Done {
 		t.Errorf("reloaded task = %+v", got)
 	}
 
@@ -200,7 +203,9 @@ func TestArchive(t *testing.T) {
 	press(m, "y")
 
 	readDone := func() []Task {
-		var a archiveFile
+		var a struct {
+			Tasks []Task `json:"tasks"`
+		}
 		data, err := os.ReadFile(donePath)
 		if err != nil {
 			t.Fatal(err)
@@ -228,5 +233,93 @@ func TestArchive(t *testing.T) {
 	}
 	if len(store.Tasks) != 1 {
 		t.Errorf("%d tasks left, want 1", len(store.Tasks))
+	}
+}
+
+func TestProgressHeader(t *testing.T) {
+	m := newTestModel(t, 120, 40) // demo: 3 of 12 done
+	v := m.View()
+	for _, want := range []string{"25% Complete (3/12)", "Progress: ████████░░░░░░░░░░░░░░░░░░░░░░░░ 25%    |    Showing 12 of 12 tasks    |    9 open tasks"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("header missing %q", want)
+		}
+	}
+	press(m, "p", "j", "j", "j", " ", "enter") // filter to project Go: 2 tasks
+	if v := m.View(); !strings.Contains(v, "Showing 2 of 12 tasks") || !strings.Contains(v, "(3/12)") {
+		t.Error("filtering should change the shown count but not the completion")
+	}
+
+	empty := newModel(&Store{NextID: 1})
+	empty.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if !strings.Contains(empty.View(), "0% Complete (0/0)") {
+		t.Error("empty store header wrong")
+	}
+}
+
+// Files written by older versions have category and note fields. They must
+// load, and archiving must not strip them from entries already in done.json.
+func TestOldFormatFiles(t *testing.T) {
+	dir := t.TempDir()
+	path, donePath := filepath.Join(dir, "tasks.json"), filepath.Join(dir, "done.json")
+	os.WriteFile(path, []byte(`{"next_id":3,"tasks":[
+		{"id":1,"description":"old open","category":"Work","project":"P","note":"n1","done":false},
+		{"id":2,"description":"old done","category":"Home","project":"","note":"n2","done":true}]}`), 0o644)
+	os.WriteFile(donePath, []byte(`{"tasks":[{"id":9,"description":"archived","category":"Keep","note":"keep me","done":true}]}`), 0o644)
+
+	store, err := LoadStore(path, donePath)
+	if err != nil || len(store.Tasks) != 2 || store.Tasks[0].Project != "P" {
+		t.Fatalf("old file did not load: %v %+v", err, store)
+	}
+	if _, err := store.Archive(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(donePath)
+	for _, want := range []string{`"keep me"`, `"Keep"`, `"old done"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("done.json lost %s:\n%s", want, data)
+		}
+	}
+}
+
+func TestStatsRemovedFromFooter(t *testing.T) {
+	m := newTestModel(t, 140, 40)
+	if v := m.View(); strings.Contains(v, " Tasks |") || strings.Contains(v, "Projects\n") {
+		t.Error("old stats line still shown under the list")
+	}
+	press(m, " ") // complete a task: open count drops
+	if !strings.Contains(m.View(), "8 open tasks") {
+		t.Error("open count did not update")
+	}
+	press(m, "x")
+	if !strings.Contains(m.View(), "Press y to confirm") {
+		t.Error("delete confirmation should still appear under the list")
+	}
+}
+
+func TestProjectColumnAlignsWithFilters(t *testing.T) {
+	for _, w := range []int{70, 110, 160} {
+		m := newTestModel(t, w, 40)
+		lines := strings.Split(ansi.Strip(m.View()), "\n")
+		filterText := strings.Index(lines[headerH+1], "None")
+		header := lines[headerH+topH+1]
+		proj := strings.Index(header, "Project")
+		// Compare display columns, not bytes (box characters are multi-byte).
+		col := func(s string, i int) int { return lipgloss.Width(s[:i]) }
+		if col(header, proj) != col(lines[headerH+1], filterText) {
+			t.Errorf("width %d: Project at column %d, filter text at %d", w, col(header, proj), col(lines[headerH+1], filterText))
+		}
+		checkFrame(t, m, w, 40)
+	}
+}
+
+func TestFooterSpacing(t *testing.T) {
+	m := newTestModel(t, 140, 30)
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	n := len(lines)
+	// list border, one blank (message) line, 4 command lines, one blank line
+	if !strings.HasPrefix(lines[n-7], "╰") || strings.TrimSpace(lines[n-6]) != "" ||
+		!strings.Contains(lines[n-5], "General") || !strings.Contains(lines[n-2], "Commands") ||
+		strings.TrimSpace(lines[n-1]) != "" {
+		t.Errorf("footer layout wrong:\n%s", strings.Join(lines[n-8:], "\n"))
 	}
 }

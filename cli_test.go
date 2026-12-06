@@ -11,16 +11,16 @@ import (
 
 func TestParseAdd(t *testing.T) {
 	cases := []struct {
-		args           []string
-		desc, cat, prj string
+		args      []string
+		desc, prj string
 	}{
-		{[]string{"Buy", "milk", "@Personal", "+Groceries"}, "Buy milk", "Personal", "Groceries"},
-		{[]string{"@Work", "Review", "drawings"}, "Review drawings", "Work", ""},
-		{[]string{"Review drawings @Work +Harbour"}, "Review drawings", "Work", "Harbour"},
-		{[]string{"Review", "drawings", "+Harbour Office"}, "Review drawings", "", "Harbour Office"},
-		{[]string{"Email", "a@b.com", "about", "C++"}, "Email a@b.com about C++", "", ""},
-		{[]string{"Fix", "+", "@", "thing"}, "Fix + @ thing", "", ""},
-		{[]string{"Plain", "task"}, "Plain task", "", ""},
+		{[]string{"Buy", "milk", "+Groceries"}, "Buy milk", "Groceries"},
+		{[]string{"+Work", "Review", "drawings"}, "Review drawings", "Work"},
+		{[]string{"Review drawings +Harbour"}, "Review drawings", "Harbour"},
+		{[]string{"Review", "drawings", "+Harbour Office"}, "Review drawings", "Harbour Office"},
+		{[]string{"Email", "a@b.com", "about", "C++"}, "Email a@b.com about C++", ""},
+		{[]string{"Ping", "@Work", "+", "thing"}, "Ping @Work + thing", ""},
+		{[]string{"Plain", "task"}, "Plain task", ""},
 	}
 	for _, c := range cases {
 		got, err := parseAdd(c.args)
@@ -28,23 +28,22 @@ func TestParseAdd(t *testing.T) {
 			t.Errorf("%q: %v", c.args, err)
 			continue
 		}
-		if got.Description != c.desc || got.Category != c.cat || got.Project != c.prj {
-			t.Errorf("%q: got %q @%q +%q, want %q @%q +%q", c.args,
-				got.Description, got.Category, got.Project, c.desc, c.cat, c.prj)
+		if got.Description != c.desc || got.Project != c.prj {
+			t.Errorf("%q: got %q +%q, want %q +%q", c.args, got.Description, got.Project, c.desc, c.prj)
 		}
 	}
-	if _, err := parseAdd([]string{"@Work", "+Office"}); err == nil {
-		t.Error("tags without a description should be an error")
+	if _, err := parseAdd([]string{"+Office"}); err == nil {
+		t.Error("a project without a description should be an error")
 	}
 }
 
 func TestRunAddMatchesExistingCase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tasks.json")
 	store, _ := LoadStore(path, "")
-	store.Add(Task{Description: "old", Category: "Work", Project: "Harbour Office"})
+	store.Add(Task{Description: "old", Project: "Harbour Office"})
 	store.Save()
 
-	msg, err := runAdd(store, []string{"New", "one", "@work", "+harbour office"})
+	msg, err := runAdd(store, []string{"New", "one", "+harbour office"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +52,7 @@ func TestRunAddMatchesExistingCase(t *testing.T) {
 	}
 	reloaded, _ := LoadStore(path, "")
 	got := reloaded.Tasks[1]
-	if got.Category != "Work" || got.Project != "Harbour Office" || got.CreatedAt.IsZero() {
+	if got.Project != "Harbour Office" || got.CreatedAt.IsZero() {
 		t.Errorf("added task = %+v", got)
 	}
 }
@@ -73,7 +72,7 @@ func TestAddWhileTUIOpen(t *testing.T) {
 
 	time.Sleep(10 * time.Millisecond) // make sure the mtime moves
 	cliStore, _ := LoadStore(path, "")
-	if _, err := runAdd(cliStore, []string{"from", "cli", "@Home"}); err != nil {
+	if _, err := runAdd(cliStore, []string{"from", "cli", "+Home"}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -23,20 +22,12 @@ const (
 	modeConfirm
 )
 
-type pane int
-
-const (
-	paneList pane = iota
-	paneDetails
-)
-
 type sortColumn int
 
 const (
 	sortCreated sortColumn = iota
 	sortStatus
 	sortDescription
-	sortCategory
 	sortProject
 	sortCount
 )
@@ -49,19 +40,10 @@ const (
 	statusDone
 )
 
-type pickerKind int
-
-const (
-	pickCategory pickerKind = iota
-	pickProject
-)
-
 // Form field indexes.
 const (
 	fieldDescription = iota
-	fieldCategory
 	fieldProject
-	fieldNote
 	fieldCount
 )
 
@@ -69,7 +51,6 @@ type model struct {
 	store         *Store
 	width, height int
 	mode          mode
-	focus         pane
 	status        string // one-shot message shown in the stats line
 
 	search  textinput.Model
@@ -77,22 +58,17 @@ type model struct {
 	cursor  int
 	offset  int
 
-	detailScroll int
-
 	sortCol  sortColumn
 	sortDesc bool
 
-	catFilter    map[string]bool
 	projFilter   map[string]bool
 	statusFilter statusFilter
 
-	pickKind   pickerKind
 	pickItems  []string
 	pickCounts map[string]int
 	pickCursor int
 
-	inputs    [3]textinput.Model
-	note      textarea.Model
+	inputs    [fieldCount]textinput.Model
 	formField int
 	editID    int // 0 = new task
 
@@ -109,7 +85,6 @@ func newModel(store *Store) *model {
 	m := &model{
 		store:      store,
 		search:     search,
-		catFilter:  map[string]bool{},
 		projFilter: map[string]bool{},
 	}
 	for i := range m.inputs {
@@ -119,16 +94,7 @@ func newModel(store *Store) *model {
 		m.inputs[i] = in
 	}
 	m.inputs[fieldDescription].Placeholder = "What needs to be done?"
-	m.inputs[fieldCategory].Placeholder = "e.g. Work"
 	m.inputs[fieldProject].Placeholder = "optional"
-
-	ta := textarea.New()
-	ta.ShowLineNumbers = false
-	ta.Prompt = ""
-	ta.CharLimit = 0
-	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
-	ta.Placeholder = "Notes for this task..."
-	m.note = ta
 
 	m.refresh()
 	return m
@@ -163,7 +129,7 @@ func (m *model) reloadIfChanged() {
 	m.refresh()
 	m.selectID(selID)
 	if m.mode == modePicker {
-		m.pickItems, m.pickCounts = m.distinct(m.pickKind)
+		m.pickItems, m.pickCounts = m.projects()
 		m.pickCursor = clamp(m.pickCursor, 0, len(m.pickItems)-1)
 	}
 	m.ensureVisible()
@@ -190,16 +156,12 @@ func (m *model) selectID(id int) {
 	}
 }
 
-// distinct returns the sorted distinct categories or projects and how many
-// tasks use each. Tasks without a value are counted under "".
-func (m *model) distinct(kind pickerKind) ([]string, map[string]int) {
+// projects returns the sorted distinct projects and how many tasks use each.
+// Tasks without a project are counted under "".
+func (m *model) projects() ([]string, map[string]int) {
 	counts := map[string]int{}
 	for _, t := range m.store.Tasks {
-		if kind == pickCategory {
-			counts[t.Category]++
-		} else {
-			counts[t.Project]++
-		}
+		counts[t.Project]++
 	}
 	values := make([]string, 0, len(counts))
 	for v := range counts {
@@ -221,13 +183,7 @@ func (m *model) refresh() {
 
 	// Drop filter values that no task uses any more, so a stale filter can
 	// never hide everything.
-	_, cats := m.distinct(pickCategory)
-	for v := range m.catFilter {
-		if _, ok := cats[v]; !ok {
-			delete(m.catFilter, v)
-		}
-	}
-	_, projs := m.distinct(pickProject)
+	_, projs := m.projects()
 	for v := range m.projFilter {
 		if _, ok := projs[v]; !ok {
 			delete(m.projFilter, v)
@@ -236,9 +192,6 @@ func (m *model) refresh() {
 
 	var idx []int
 	for i, t := range m.store.Tasks {
-		if len(m.catFilter) > 0 && !m.catFilter[t.Category] {
-			continue
-		}
 		if len(m.projFilter) > 0 && !m.projFilter[t.Project] {
 			continue
 		}
@@ -253,7 +206,7 @@ func (m *model) refresh() {
 		hay := make([]string, len(idx))
 		for k, i := range idx {
 			t := m.store.Tasks[i]
-			hay[k] = t.Description + " " + t.Category + " " + t.Project
+			hay[k] = t.Description + " " + t.Project
 		}
 		matches := fuzzy.Find(q, hay)
 		ranked := make([]int, 0, len(matches))
@@ -286,8 +239,6 @@ func (m *model) less(a, b Task) bool {
 		}
 	case sortDescription:
 		cmp = strings.Compare(strings.ToLower(a.Description), strings.ToLower(b.Description))
-	case sortCategory:
-		cmp = strings.Compare(strings.ToLower(a.Category), strings.ToLower(b.Category))
 	case sortProject:
 		cmp = strings.Compare(strings.ToLower(a.Project), strings.ToLower(b.Project))
 	}
@@ -309,7 +260,6 @@ func (m *model) clampCursor() {
 func (m *model) move(delta int) {
 	m.cursor += delta
 	m.clampCursor()
-	m.detailScroll = 0
 }
 
 func (m *model) persist() {
@@ -359,7 +309,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case modeSearch:
 		m.search, cmd = m.search.Update(msg)
 	case modeForm:
-		cmd = m.updateFormWidget(msg)
+		m.inputs[m.formField], cmd = m.inputs[m.formField].Update(msg)
 	}
 	return m, cmd
 }
@@ -369,59 +319,27 @@ func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "q":
 		return tea.Quit
-	case "tab":
-		if m.focus == paneList {
-			m.focus = paneDetails
-		} else {
-			m.focus = paneList
-		}
 	case "/":
 		m.mode = modeSearch
-		m.focus = paneList
 		return m.search.Focus()
 	case "esc":
 		if m.search.Value() != "" {
 			m.search.SetValue("")
 			m.refresh()
 		}
-		m.focus = paneList
 
 	case "j", "down":
-		if m.focus == paneDetails {
-			m.detailScroll++
-		} else {
-			m.move(1)
-		}
+		m.move(1)
 	case "k", "up":
-		if m.focus == paneDetails {
-			m.detailScroll--
-		} else {
-			m.move(-1)
-		}
+		m.move(-1)
 	case "pgdown", "ctrl+f":
-		if m.focus == paneDetails {
-			m.detailScroll += page
-		} else {
-			m.move(page)
-		}
+		m.move(page)
 	case "pgup", "ctrl+b":
-		if m.focus == paneDetails {
-			m.detailScroll -= page
-		} else {
-			m.move(-page)
-		}
+		m.move(-page)
 	case "g", "home":
-		if m.focus == paneDetails {
-			m.detailScroll = 0
-		} else {
-			m.move(-len(m.visible))
-		}
+		m.move(-len(m.visible))
 	case "G", "end":
-		if m.focus == paneDetails {
-			m.detailScroll = 1 << 20 // clamped when rendered
-		} else {
-			m.move(len(m.visible))
-		}
+		m.move(len(m.visible))
 
 	case "s":
 		m.sortCol = (m.sortCol + 1) % sortCount
@@ -431,14 +349,11 @@ func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 		m.refresh()
 
 	case "a":
-		m.catFilter = map[string]bool{}
 		m.projFilter = map[string]bool{}
 		m.statusFilter = statusAll
 		m.refresh()
-	case "c":
-		m.openPicker(pickCategory)
 	case "p":
-		m.openPicker(pickProject)
+		m.openPicker()
 	case "o":
 		m.toggleStatusFilter(statusOpen)
 	case "d":
@@ -456,14 +371,10 @@ func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 			m.refresh()
 		}
 	case "n":
-		return m.openForm(nil, fieldDescription)
+		return m.openForm(nil)
 	case "e", "enter":
 		if t := m.selected(); t != nil {
-			return m.openForm(t, fieldDescription)
-		}
-	case "N":
-		if t := m.selected(); t != nil {
-			return m.openForm(t, fieldNote)
+			return m.openForm(t)
 		}
 	case "x":
 		if m.selected() != nil {
@@ -515,42 +426,20 @@ func (m *model) updateSearch(msg tea.KeyMsg) tea.Cmd {
 	if m.search.Value() != before {
 		m.refresh()
 		m.cursor = 0 // best match first
-		m.detailScroll = 0
 	}
 	return cmd
 }
 
-func (m *model) openPicker(kind pickerKind) {
-	m.pickKind = kind
-	m.pickItems, m.pickCounts = m.distinct(kind)
+func (m *model) openPicker() {
+	m.pickItems, m.pickCounts = m.projects()
 	m.pickCursor = 0
 	m.mode = modePicker
 }
 
-func (m *model) pickerSet() map[string]bool {
-	if m.pickKind == pickCategory {
-		return m.catFilter
-	}
-	return m.projFilter
-}
-
 func (m *model) updatePicker(msg tea.KeyMsg) {
-	set := m.pickerSet()
 	switch msg.String() {
-	case "esc", "enter", "q":
+	case "esc", "enter", "q", "p":
 		m.mode = modeList
-	case "c":
-		if m.pickKind == pickCategory {
-			m.mode = modeList
-		} else {
-			m.openPicker(pickCategory)
-		}
-	case "p":
-		if m.pickKind == pickProject {
-			m.mode = modeList
-		} else {
-			m.openPicker(pickProject)
-		}
 	case "j", "down":
 		if m.pickCursor < len(m.pickItems)-1 {
 			m.pickCursor++
@@ -562,17 +451,15 @@ func (m *model) updatePicker(msg tea.KeyMsg) {
 	case " ":
 		if m.pickCursor < len(m.pickItems) {
 			v := m.pickItems[m.pickCursor]
-			if set[v] {
-				delete(set, v)
+			if m.projFilter[v] {
+				delete(m.projFilter, v)
 			} else {
-				set[v] = true
+				m.projFilter[v] = true
 			}
 			m.refresh()
 		}
 	case "a":
-		for v := range set {
-			delete(set, v)
-		}
+		m.projFilter = map[string]bool{}
 		m.refresh()
 	}
 }
@@ -609,33 +496,27 @@ func (m *model) updateConfirm(msg tea.KeyMsg) {
 
 // ---------------------------------------------------------------- form ---
 
-func (m *model) openForm(t *Task, field int) tea.Cmd {
+func (m *model) openForm(t *Task) tea.Cmd {
 	m.editID = 0
-	desc, cat, proj, note := "", "", "", ""
+	desc, proj := "", ""
 	if t != nil {
 		m.editID = t.ID
-		desc, cat, proj, note = t.Description, t.Category, t.Project, t.Note
+		desc, proj = t.Description, t.Project
 	}
 	m.inputs[fieldDescription].SetValue(desc)
-	m.inputs[fieldCategory].SetValue(cat)
 	m.inputs[fieldProject].SetValue(proj)
-	m.note.SetValue(note)
 	for i := range m.inputs {
 		m.inputs[i].CursorEnd()
 	}
 	m.mode = modeForm
 	m.resize()
-	return m.focusField(field)
+	return m.focusField(fieldDescription)
 }
 
 func (m *model) focusField(field int) tea.Cmd {
 	m.formField = (field + fieldCount) % fieldCount
 	for i := range m.inputs {
 		m.inputs[i].Blur()
-	}
-	m.note.Blur()
-	if m.formField == fieldNote {
-		return m.note.Focus()
 	}
 	return m.inputs[m.formField].Focus()
 }
@@ -648,25 +529,20 @@ func (m *model) updateForm(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+s":
 		m.saveForm()
 		return nil
-	case "tab":
+	case "tab", "down":
 		return m.focusField(m.formField + 1)
-	case "shift+tab":
+	case "shift+tab", "up":
 		return m.focusField(m.formField - 1)
 	case "enter":
-		if m.formField != fieldNote {
-			return m.focusField(m.formField + 1)
+		// Enter on the last field saves; earlier fields move on.
+		if m.formField == fieldCount-1 {
+			m.saveForm()
+			return nil
 		}
+		return m.focusField(m.formField + 1)
 	}
-	return m.updateFormWidget(msg)
-}
-
-func (m *model) updateFormWidget(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
-	if m.formField == fieldNote {
-		m.note, cmd = m.note.Update(msg)
-	} else {
-		m.inputs[m.formField], cmd = m.inputs[m.formField].Update(msg)
-	}
+	m.inputs[m.formField], cmd = m.inputs[m.formField].Update(msg)
 	return cmd
 }
 
@@ -679,22 +555,18 @@ func (m *model) saveForm() {
 	}
 	t := Task{
 		Description: desc,
-		Category:    strings.TrimSpace(m.inputs[fieldCategory].Value()),
 		Project:     strings.TrimSpace(m.inputs[fieldProject].Value()),
-		Note:        strings.TrimRight(m.note.Value(), " \n\t"),
 	}
 	id := m.editID
 	if id == 0 {
 		id = m.store.Add(t)
 	} else if existing := m.store.Find(id); existing != nil {
-		existing.Description, existing.Category = t.Description, t.Category
-		existing.Project, existing.Note = t.Project, t.Note
+		existing.Description, existing.Project = t.Description, t.Project
 	}
 	m.persist()
 	m.mode = modeList
 	m.refresh()
 	m.selectID(id)
-	m.detailScroll = 0
 	if m.status == "" {
 		m.status = "Task saved"
 	}

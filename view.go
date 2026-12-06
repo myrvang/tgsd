@@ -10,34 +10,42 @@ import (
 )
 
 var (
-	colAccent = lipgloss.Color("#FFD479")
-	colText   = lipgloss.Color("#C8C8C8")
-	colDim    = lipgloss.Color("#6C6C6C")
-	colBorder = lipgloss.Color("#8A8A8A")
+	// Greyscale theme: white for emphasis and focus, light grey for text,
+	// mid grey for borders and secondary text.
+	colAccent = lipgloss.Color("#FFFFFF")
+	colText   = lipgloss.Color("#D0D0D0")
+	colDim    = lipgloss.Color("#767676")
+	colBorder = lipgloss.Color("#4E4E4E")
 	colBlack  = lipgloss.Color("#000000")
-	colGreen  = lipgloss.Color("#9ECE6A")
+	colDoneFg = lipgloss.Color("#9E9E9E")
+	colBarOff = lipgloss.Color("#5A5A5A")
 
 	styText     = lipgloss.NewStyle().Foreground(colText)
 	styDim      = lipgloss.NewStyle().Foreground(colDim)
 	styAccent   = lipgloss.NewStyle().Foreground(colAccent)
 	styHeader   = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
 	stySelected = lipgloss.NewStyle().Foreground(colBlack).Background(colAccent).Bold(true)
-	styDone     = lipgloss.NewStyle().Foreground(colGreen)
+	styDone     = lipgloss.NewStyle().Foreground(colDoneFg)
+	styBarOn    = lipgloss.NewStyle().Foreground(colAccent)
+	styBarOff   = lipgloss.NewStyle().Foreground(colBarOff)
 )
 
 const (
+	headerH   = 4 // completion line, blank, progress line, blank
 	topH      = 3 // search / filters row
-	footerH   = 7 // blank, stats, blank, 4 help lines
+	footerH   = 6 // message line, 4 help lines, blank
 	minWidth  = 70
-	minHeight = 18
+	minHeight = 22
+	barWidth  = 32 // progress bar cells
 	noneLabel = "(none)"
 )
 
-// dims returns the widths of the two columns and the height of the main row.
-func (m *model) dims() (leftW, rightW, mainH int) {
-	leftW = m.width * 58 / 100
-	rightW = m.width - leftW - 1
-	mainH = m.height - topH - footerH
+// dims returns the widths of the search and filter boxes and the height of
+// the task list.
+func (m *model) dims() (searchW, filterW, mainH int) {
+	filterW = clamp(m.width*28/100, 26, 46)
+	searchW = m.width - filterW - 1
+	mainH = m.height - headerH - topH - footerH
 	return
 }
 
@@ -69,29 +77,17 @@ func (m *model) ensureVisible() {
 
 // resize pushes the current terminal size into the text widgets.
 func (m *model) resize() {
-	leftW, _, _ := m.dims()
-	m.search.Width = clamp(leftW-7, 5, 500)
-	mw, noteH := m.modalDims()
+	searchW, _, _ := m.dims()
+	m.search.Width = clamp(searchW-7, 5, 500)
 	for i := range m.inputs {
-		m.inputs[i].Width = clamp(mw-8, 5, 500)
+		m.inputs[i].Width = clamp(m.formWidth()-8, 5, 500)
 	}
-	m.note.SetWidth(clamp(mw-4, 10, 500))
-	m.note.SetHeight(noteH)
 	m.ensureVisible()
 }
 
-// modalFixedH is the task modal's height without the note editor: borders,
-// padding, the form's fields and the hint line.
-const modalFixedH = 17
-
-// modalDims returns the task modal's width and the note editor's height.
-func (m *model) modalDims() (w, noteH int) {
-	w = clamp(m.width*55/100, 60, 84)
-	if w > m.width-4 {
-		w = m.width - 4
-	}
-	noteH = clamp(m.height-2-modalFixedH, 1, 8)
-	return w, noteH
+// formWidth is the width of the new/edit task modal.
+func (m *model) formWidth() int {
+	return clamp(m.width*55/100, 60, 84)
 }
 
 // ---------------------------------------------------------------- view ---
@@ -103,71 +99,178 @@ func (m *model) View() string {
 	if m.width < minWidth || m.height < minHeight {
 		return fmt.Sprintf("Terminal too small (%dx%d). Need at least %dx%d.", m.width, m.height, minWidth, minHeight)
 	}
-	leftW, rightW, mainH := m.dims()
+	searchW, filterW, mainH := m.dims()
 
-	searchCol, listCol, rightCol := colBorder, colBorder, colBorder
-	switch {
-	case m.mode == modeSearch:
+	searchCol, listCol := colBorder, colBorder
+	switch m.mode {
+	case modeSearch:
 		searchCol = colAccent
-	case m.mode == modeForm:
-		// the modal has the focus; leave both panes unhighlighted
-	case m.mode == modePicker || m.focus == paneDetails:
-		rightCol = colAccent
-	default:
+	case modeList, modeConfirm:
 		listCol = colAccent
 	}
 
 	top := lipgloss.JoinHorizontal(lipgloss.Top,
-		box("", " "+m.search.View(), leftW, topH, searchCol),
+		box("", " "+m.search.View(), searchW, topH, searchCol),
 		" ",
-		box("Filters", " "+m.filterSummary(), rightW, topH, colBorder),
+		box("Filters", " "+m.filterSummary(filterW-3), filterW, topH, colBorder),
 	)
+	// The project column starts where the filter box's text does.
+	list := box("", m.tableView(m.width-2, mainH-2, searchW-6), m.width, mainH, listCol)
 
-	var rightTitle, rightBody string
-	switch m.mode {
-	case modePicker:
-		rightTitle = "Filter: categories"
-		if m.pickKind == pickProject {
-			rightTitle = "Filter: projects"
-		}
-		rightBody = m.pickerView()
-	default:
-		rightTitle = "Details"
-		rightBody = m.detailsView(rightW-2, mainH-2)
-	}
-
-	main := lipgloss.JoinHorizontal(lipgloss.Top,
-		box("", m.tableView(leftW-2, mainH-2), leftW, mainH, listCol),
-		" ",
-		box(rightTitle, rightBody, rightW, mainH, rightCol),
-	)
-
-	footer := []string{"", " " + m.statsLine(), ""}
+	footer := []string{" " + m.statsLine()}
 	footer = append(footer, m.helpLines()...)
+	footer = append(footer, "")
 	for i, l := range footer {
 		footer[i] = ansi.Truncate(l, m.width, "…")
 	}
 
-	screen := top + "\n" + main + "\n" + strings.Join(footer, "\n")
-	if m.mode == modeForm {
-		screen = m.withModal(screen)
+	screen := m.headerView() + "\n" + top + "\n" + list + "\n" + strings.Join(footer, "\n")
+	switch m.mode {
+	case modeForm:
+		screen = m.overlay(screen, m.formModal())
+	case modePicker:
+		screen = m.overlay(screen, m.pickerModal())
 	}
 	return screen
 }
 
-// withModal dims the screen and draws the task form centered on top of it.
-func (m *model) withModal(screen string) string {
+// completion returns the done and total task counts and the percentage done,
+// rounded, but never 100 until every task is done.
+func (m *model) completion() (done, total, pct int) {
+	total = len(m.store.Tasks)
+	done = m.store.DoneCount()
+	if total == 0 {
+		return 0, 0, 0
+	}
+	pct = (done*100 + total/2) / total
+	if pct == 100 && done < total {
+		pct = 99
+	}
+	return done, total, pct
+}
+
+// headerView draws the completion summary and progress bar above the search.
+func (m *model) headerView() string {
+	done, total, pct := m.completion()
+
+	filled := 0
+	if total > 0 {
+		filled = (done*barWidth + total/2) / total
+		if filled == barWidth && done < total {
+			filled = barWidth - 1
+		}
+		if filled == 0 && done > 0 {
+			filled = 1
+		}
+	}
+	bar := styBarOn.Render(strings.Repeat("█", filled)) +
+		styBarOff.Render(strings.Repeat("░", barWidth-filled))
+
+	lines := []string{
+		" " + styHeader.Render(fmt.Sprintf("%d%% Complete (%d/%d)", pct, done, total)),
+		"",
+		" " + styText.Render("Progress: ") + bar + " " +
+			styText.Render(fmt.Sprintf("%d%%", pct)) +
+			styDim.Render("    |    ") +
+			styText.Render(fmt.Sprintf("Showing %d of %d tasks", len(m.visible), total)) +
+			styDim.Render("    |    ") +
+			styText.Render(fmt.Sprintf("%d open tasks", total-done)),
+		"",
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, m.width, "…")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// formModal draws the new/edit task form.
+func (m *model) formModal() string {
 	title := " Edit task "
 	if m.editID == 0 {
 		title = " New task "
 	}
-	w, noteH := m.modalDims()
-	h := modalFixedH + noteH
+	label := func(field int, name string) string {
+		if m.formField == field {
+			return " " + styHeader.Render(name)
+		}
+		return " " + styText.Render(name)
+	}
+	existing := ""
+	if values, _ := m.projects(); len(values) > 0 {
+		var named []string
+		for _, v := range values {
+			if v != "" {
+				named = append(named, v)
+			}
+		}
+		if len(named) > 0 {
+			existing = styDim.Render("   existing: " + strings.Join(named, ", "))
+		}
+	}
 	hint := styAccent.Render("tab") + styDim.Render(" next field  ") +
-		styAccent.Render("ctrl+s") + styDim.Render(" save  ") +
+		styAccent.Render("enter") + styDim.Render(" next / save  ") +
 		styAccent.Render("esc") + styDim.Render(" cancel")
-	body := "\n" + m.formView() + "\n\n " + hint
-	modal := box(title, body, w, h, colAccent)
+
+	lines := []string{
+		"",
+		label(fieldDescription, "Description"),
+		" " + m.inputs[fieldDescription].View(),
+		"",
+		label(fieldProject, "Project"),
+		" " + m.inputs[fieldProject].View(),
+		existing,
+		"",
+		" " + hint,
+	}
+	return box(title, strings.Join(lines, "\n"), m.formWidth(), len(lines)+2, colAccent)
+}
+
+// pickerModal draws the project filter checklist.
+func (m *model) pickerModal() string {
+	lines := []string{"", styDim.Render(" Show tasks in any checked project."), ""}
+	w := 40
+	for i, v := range m.pickItems {
+		name := v
+		if name == "" {
+			name = noneLabel
+		}
+		check := "[ ]"
+		if m.projFilter[v] {
+			check = "[✓]"
+		}
+		text := fmt.Sprintf(" %s %s (%d) ", check, name, m.pickCounts[v])
+		if lw := lipgloss.Width(text) + 4; lw > w {
+			w = lw
+		}
+		if i == m.pickCursor {
+			text = stySelected.Render(text)
+		} else {
+			text = styText.Render(text)
+		}
+		lines = append(lines, " "+text)
+	}
+	lines = append(lines, "",
+		" "+styAccent.Render("space")+styDim.Render(" toggle  ")+
+			styAccent.Render("a")+styDim.Render(" clear  ")+
+			styAccent.Render("enter")+styDim.Render(" close"))
+
+	// Keep the cursor visible when there are more projects than fit.
+	maxBody := m.height - 4
+	if len(lines) > maxBody {
+		head, items := lines[:3], lines[3:len(lines)-2]
+		tail := lines[len(lines)-2:]
+		room := maxBody - len(head) - len(tail)
+		start := clamp(m.pickCursor-room/2, 0, len(items)-room)
+		lines = append(append(append([]string{}, head...), items[start:start+room]...), tail...)
+	}
+	return box(" Filter: projects ", strings.Join(lines, "\n"), clamp(w, 40, m.width-4), len(lines)+2, colAccent)
+}
+
+// overlay dims the screen and draws modal centered on top of it.
+func (m *model) overlay(screen, modal string) string {
+	rows := strings.Split(modal, "\n")
+	w := lipgloss.Width(rows[0])
+	h := len(rows)
 
 	bg := strings.Split(screen, "\n")
 	for i, l := range bg {
@@ -175,10 +278,13 @@ func (m *model) withModal(screen string) string {
 	}
 	x := (m.width - w) / 2
 	y := (m.height - h) / 2
+	if x < 0 {
+		x = 0
+	}
 	if y < 0 {
 		y = 0
 	}
-	for i, line := range strings.Split(modal, "\n") {
+	for i, line := range rows {
 		row := y + i
 		if row >= len(bg) {
 			break
@@ -192,30 +298,45 @@ func (m *model) withModal(screen string) string {
 	return strings.Join(bg, "\n")
 }
 
-func (m *model) filterSummary() string {
-	var parts []string
-	if len(m.catFilter) > 0 {
-		parts = append(parts, styAccent.Render("Category: ")+styText.Render(joinSet(m.catFilter)))
-	}
-	if len(m.projFilter) > 0 {
-		parts = append(parts, styAccent.Render("Project: ")+styText.Render(joinSet(m.projFilter)))
-	}
+// filterSummary describes the active filters in at most w cells, falling
+// back to a project count when the project names do not fit.
+func (m *model) filterSummary(w int) string {
+	status := ""
 	switch m.statusFilter {
 	case statusOpen:
-		parts = append(parts, styAccent.Render("Status: ")+styText.Render("open"))
+		status = styAccent.Render("Status: ") + styText.Render("open")
 	case statusDone:
-		parts = append(parts, styAccent.Render("Status: ")+styText.Render("done"))
+		status = styAccent.Render("Status: ") + styText.Render("done")
 	}
-	if len(parts) == 0 {
-		return styText.Render("None")
+	join := func(proj string) string {
+		switch {
+		case proj == "" && status == "":
+			return styText.Render("None")
+		case proj == "":
+			return status
+		case status == "":
+			return proj
+		}
+		return proj + styDim.Render(" │ ") + status
 	}
-	return strings.Join(parts, styDim.Render(" │ "))
+	if len(m.projFilter) == 0 {
+		return join("")
+	}
+	label := "Project: "
+	if len(m.projFilter) > 1 {
+		label = "Projects: "
+	}
+	full := join(styAccent.Render(label) + styText.Render(joinSet(m.projFilter)))
+	if lipgloss.Width(full) <= w {
+		return full
+	}
+	return join(styAccent.Render(label) + styText.Render(fmt.Sprintf("%d selected", len(m.projFilter))))
 }
 
-func (m *model) tableView(w, h int) string {
-	catW := clamp(w/6, 8, 18)
-	projW := clamp(w/5, 8, 22)
-	descW := w - 2 - 3 - 6 - catW - projW
+// tableView draws the task table w cells wide; descW is the description
+// column's width, and the project column takes the rest.
+func (m *model) tableView(w, h, descW int) string {
+	projW := w - 9 - descW // 1+3+2 before, 2 between, 1 after
 
 	label := func(col sortColumn, name string) string {
 		if m.sortCol != col || strings.TrimSpace(m.search.Value()) != "" {
@@ -226,12 +347,12 @@ func (m *model) tableView(w, h int) string {
 		}
 		return "↑ " + name
 	}
-	row := func(check, desc, cat, proj string) string {
-		return " " + fit(check, 3) + "  " + fit(desc, descW) + "  " + fit(cat, catW) + "  " + fit(proj, projW) + " "
+	row := func(check, desc, proj string) string {
+		return " " + fit(check, 3) + "  " + fit(desc, descW) + "  " + fit(proj, projW) + " "
 	}
 
 	lines := []string{
-		styHeader.Render(row(strings.TrimSpace(label(sortStatus, "")), label(sortDescription, "Description"), label(sortCategory, "Category"), label(sortProject, "Project"))),
+		styHeader.Render(row(strings.TrimSpace(label(sortStatus, "")), label(sortDescription, "Description"), label(sortProject, "Project"))),
 		styDim.Render(" " + strings.Repeat("─", w-2)),
 	}
 
@@ -253,137 +374,16 @@ func (m *model) tableView(w, h int) string {
 		if t.Done {
 			check = "[✓]"
 		}
-		text := row(check, t.Description, t.Category, t.Project)
+		text := row(check, t.Description, t.Project)
 		switch {
 		case i == m.cursor:
 			text = stySelected.Render(text)
 		case t.Done:
-			text = styDim.Render(text)
+			text = styDone.Render(text)
 		default:
 			text = styText.Render(text)
 		}
 		lines = append(lines, text)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *model) detailsView(w, h int) string {
-	t := m.selected()
-	if t == nil {
-		return styDim.Render(" No task selected.")
-	}
-	wrapW := w - 2
-	or := func(s string) string {
-		if s == "" {
-			return "—"
-		}
-		return s
-	}
-
-	check := "[ ] "
-	status := styText.Render("○ Open")
-	if t.Done {
-		check = "[✓] "
-		status = styDone.Render("✓ Done")
-	}
-
-	var lines []string
-	lines = append(lines, wrap(check+t.Description, wrapW, styHeader)...)
-	lines = append(lines, "")
-	field := func(name, value string) {
-		lines = append(lines, styText.Render(name+": ")+value)
-	}
-	field("Status", status)
-	field("Category", styText.Render(or(t.Category)))
-	field("Project", styText.Render(or(t.Project)))
-	field("Created", styText.Render(t.CreatedAt.Format("2006-01-02 15:04")))
-	if t.CompletedAt != nil {
-		field("Completed", styText.Render(t.CompletedAt.Format("2006-01-02 15:04")))
-	}
-	lines = append(lines, "", styAccent.Render("Note:"))
-	if strings.TrimSpace(t.Note) == "" {
-		lines = append(lines, styDim.Render("No note — press N to add one."))
-	} else {
-		lines = append(lines, wrap(t.Note, wrapW, styText)...)
-	}
-
-	if max := len(lines) - h; m.detailScroll > max {
-		m.detailScroll = max
-	}
-	if m.detailScroll < 0 {
-		m.detailScroll = 0
-	}
-	lines = lines[m.detailScroll:]
-	if len(lines) > h {
-		lines = lines[:h]
-		lines[h-1] = styDim.Render("↓ more — tab to focus, j/k to scroll")
-	}
-	for i := range lines {
-		lines[i] = " " + lines[i]
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *model) pickerView() string {
-	set := m.pickerSet()
-	lines := []string{styDim.Render(" Showing tasks matching any checked item."), ""}
-	for i, v := range m.pickItems {
-		name := v
-		if name == "" {
-			name = noneLabel
-		}
-		check := "[ ]"
-		if set[v] {
-			check = "[✓]"
-		}
-		text := fmt.Sprintf(" %s %s (%d) ", check, name, m.pickCounts[v])
-		if i == m.pickCursor {
-			text = stySelected.Render(text)
-		} else {
-			text = styText.Render(text)
-		}
-		lines = append(lines, " "+text)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *model) formView() string {
-	label := func(field int, name string) string {
-		if m.formField == field {
-			return " " + styHeader.Render(name)
-		}
-		return " " + styText.Render(name)
-	}
-	existing := func(kind pickerKind) string {
-		values, _ := m.distinct(kind)
-		var named []string
-		for _, v := range values {
-			if v != "" {
-				named = append(named, v)
-			}
-		}
-		if len(named) == 0 {
-			return ""
-		}
-		return styDim.Render("   existing: " + strings.Join(named, ", "))
-	}
-
-	lines := []string{
-		label(fieldDescription, "Description"),
-		" " + m.inputs[fieldDescription].View(),
-		"",
-		label(fieldCategory, "Category"),
-		" " + m.inputs[fieldCategory].View(),
-		existing(pickCategory),
-		"",
-		label(fieldProject, "Project"),
-		" " + m.inputs[fieldProject].View(),
-		existing(pickProject),
-		"",
-		label(fieldNote, "Note"),
-	}
-	for _, l := range strings.Split(m.note.View(), "\n") {
-		lines = append(lines, " "+l)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -404,53 +404,31 @@ func (m *model) statsLine() string {
 	if m.status != "" {
 		return styAccent.Render(m.status)
 	}
-	done := 0
-	for _, t := range m.store.Tasks {
-		if t.Done {
-			done++
-		}
-	}
-	cats, _ := m.distinct(pickCategory)
-	projs, _ := m.distinct(pickProject)
-	named := func(values []string) int {
-		n := 0
-		for _, v := range values {
-			if v != "" {
-				n++
-			}
-		}
-		return n
-	}
-	num := func(n int) string { return styAccent.Render(fmt.Sprint(n)) }
-	sep := styText.Render(" | ")
-	return num(len(m.store.Tasks)) + styText.Render(" Tasks") + sep +
-		num(len(m.store.Tasks)-done) + styText.Render(" open") + sep +
-		num(done) + styText.Render(" done") + sep +
-		num(named(cats)) + styText.Render(" Categories") + sep +
-		num(named(projs)) + styText.Render(" Projects") + sep +
-		num(len(m.visible)) + styText.Render(" shown")
+	// Counts now live in the progress header; this line only shows
+	// confirmations and one-shot messages.
+	return ""
 }
 
 func (m *model) helpLines() []string {
 	switch m.mode {
 	case modeForm:
 		return []string{
-			helpLine("Form", "tab", "next field", "shift+tab", "previous field", "enter", "next field (new line in note)"),
+			helpLine("Form", "tab/↓", "next field", "shift+tab/↑", "previous field", "enter", "next field / save"),
 			helpLine("Commands", "ctrl+s", "save", "esc", "cancel"),
 			"", "",
 		}
 	case modePicker:
 		return []string{
 			helpLine("Navigation", "j/↓", "cursor down", "k/↑", "cursor up"),
-			helpLine("Filter", "space", "toggle", "a", "clear", "c", "categories", "p", "projects", "enter/esc", "close"),
+			helpLine("Filter", "space", "toggle", "a", "clear", "enter/esc", "close"),
 			"", "",
 		}
 	}
 	return []string{
-		helpLine("General", "q", "quit", "tab", "switch focus", "/", "search", "esc", "clear search", "enter", "exit search", "s/S", "sort column/direction"),
+		helpLine("General", "q", "quit", "/", "search", "esc", "clear search", "enter", "exit search", "s/S", "sort column/direction"),
 		helpLine("Navigation", "j/↓", "cursor down", "k/↑", "cursor up", "PageUp", "prev page", "PageDown", "next page", "g", "go to top", "G", "go to bottom"),
-		helpLine("Filter", "a", "all (no filter)", "c", "categories", "p", "projects", "o", "open only", "d", "done only"),
-		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "N", "edit note", "x", "delete", "A", "archive done"),
+		helpLine("Filter", "a", "all (no filter)", "p", "projects", "o", "open only", "d", "done only"),
+		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "x", "delete", "A", "archive done"),
 	}
 }
 
@@ -499,18 +477,6 @@ func fit(s string, w int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	s = ansi.Truncate(s, w, "…")
 	return s + strings.Repeat(" ", w-lipgloss.Width(s))
-}
-
-// wrap word-wraps s to w cells and styles each resulting line.
-func wrap(s string, w int, style lipgloss.Style) []string {
-	if w < 1 {
-		w = 1
-	}
-	lines := strings.Split(ansi.Wrap(s, w, ""), "\n")
-	for i := range lines {
-		lines[i] = style.Render(lines[i])
-	}
-	return lines
 }
 
 func joinSet(set map[string]bool) string {
