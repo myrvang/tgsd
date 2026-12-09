@@ -37,6 +37,33 @@ func TestParseAdd(t *testing.T) {
 	}
 }
 
+func TestParseAddImportant(t *testing.T) {
+	cases := []struct {
+		args      []string
+		desc, prj string
+		important bool
+	}{
+		{[]string{"Renew", "passport", "!"}, "Renew passport", "", true},
+		{[]string{"!", "Call", "Bob", "+Office"}, "Call Bob", "Office", true},
+		{[]string{"Fix the gate +House !"}, "Fix the gate", "House", true},
+		{[]string{"Ship", "it", "now!"}, "Ship it now!", "", false},
+		{[]string{"Plain", "task"}, "Plain task", "", false},
+	}
+	for _, c := range cases {
+		got, err := parseAdd(c.args)
+		if err != nil {
+			t.Errorf("%q: %v", c.args, err)
+			continue
+		}
+		if got.Description != c.desc || got.Project != c.prj || got.Important != c.important {
+			t.Errorf("%q: got %q +%q important=%v", c.args, got.Description, got.Project, got.Important)
+		}
+	}
+	if _, err := parseAdd([]string{"!", "+Office"}); err == nil {
+		t.Error("! and a project without a description should be an error")
+	}
+}
+
 func TestRunAddMatchesExistingCase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tasks.json")
 	store, _ := LoadStore(path, "")

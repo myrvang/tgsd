@@ -223,6 +223,18 @@ func (m *model) refresh() {
 		})
 	}
 
+	// Open important tasks are pinned to the top, keeping their order.
+	pinned := make([]int, 0, len(idx))
+	rest := make([]int, 0, len(idx))
+	for _, i := range idx {
+		if t := m.store.Tasks[i]; t.Important && !t.Done {
+			pinned = append(pinned, i)
+		} else {
+			rest = append(rest, i)
+		}
+	}
+	idx = append(pinned, rest...)
+
 	m.visible = idx
 	if selID != 0 {
 		m.selectID(selID)
@@ -380,6 +392,19 @@ func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 		if m.selected() != nil {
 			m.confirmArchive = false
 			m.mode = modeConfirm
+		}
+	case "i":
+		if t := m.selected(); t != nil {
+			t.Important = !t.Important
+			m.persist()
+			m.refresh() // keeps the cursor on the task as it moves
+			if t := m.selected(); t != nil && m.status == "" {
+				if t.Important {
+					m.status = "Marked as important"
+				} else {
+					m.status = "No longer important"
+				}
+			}
 		}
 	case "A":
 		if m.store.DoneCount() == 0 {

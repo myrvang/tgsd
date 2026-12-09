@@ -13,7 +13,7 @@ func main() {
 	doneFile := flag.String("done", "", "path to the archive JSON file (overrides done_file in the config)")
 	demo := flag.Bool("demo", false, "start with sample tasks; nothing is saved")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage:\n  gsd [flags]                 open the task manager\n  gsd [flags] add <task...>   add a task without opening it (+project)\n\nflags:\n")
+		fmt.Fprintf(os.Stderr, "usage:\n  gsd [flags]                 open the task manager\n  gsd [flags] add <task...>   add a task without opening it (+project, ! for important)\n\nflags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()

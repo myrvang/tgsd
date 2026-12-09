@@ -17,17 +17,22 @@ var (
 	colDim    = lipgloss.Color("#767676")
 	colBorder = lipgloss.Color("#4E4E4E")
 	colBlack  = lipgloss.Color("#000000")
-	colDoneFg = lipgloss.Color("#9E9E9E")
+	colDoneFg = lipgloss.Color("#808080")
 	colBarOff = lipgloss.Color("#5A5A5A")
+	colTick   = lipgloss.Color("#A3E1B5") // the only colour: done ticks
+	colTickOn = lipgloss.Color("#2F7A4A") // tick on the white selected row
 
-	styText     = lipgloss.NewStyle().Foreground(colText)
-	styDim      = lipgloss.NewStyle().Foreground(colDim)
-	styAccent   = lipgloss.NewStyle().Foreground(colAccent)
-	styHeader   = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
-	stySelected = lipgloss.NewStyle().Foreground(colBlack).Background(colAccent).Bold(true)
-	styDone     = lipgloss.NewStyle().Foreground(colDoneFg)
-	styBarOn    = lipgloss.NewStyle().Foreground(colAccent)
-	styBarOff   = lipgloss.NewStyle().Foreground(colBarOff)
+	styText      = lipgloss.NewStyle().Foreground(colText)
+	styImportant = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styDim       = lipgloss.NewStyle().Foreground(colDim)
+	styAccent    = lipgloss.NewStyle().Foreground(colAccent)
+	styHeader    = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	stySelected  = lipgloss.NewStyle().Foreground(colBlack).Background(colAccent).Bold(true)
+	styDone      = lipgloss.NewStyle().Foreground(colDoneFg)
+	styTick      = lipgloss.NewStyle().Foreground(colTick)
+	styTickSel   = stySelected.Foreground(colTickOn)
+	styBarOn     = lipgloss.NewStyle().Foreground(colAccent)
+	styBarOff    = lipgloss.NewStyle().Foreground(colBarOff)
 )
 
 const (
@@ -370,18 +375,24 @@ func (m *model) tableView(w, h, descW int) string {
 	}
 	for i := m.offset; i < end; i++ {
 		t := m.store.Tasks[m.visible[i]]
-		check := "[ ]"
-		if t.Done {
-			check = "[✓]"
-		}
-		text := row(check, t.Description, t.Project)
+		style := styText
 		switch {
 		case i == m.cursor:
-			text = stySelected.Render(text)
+			style = stySelected
 		case t.Done:
-			text = styDone.Render(text)
-		default:
-			text = styText.Render(text)
+			style = styDone
+		case t.Important:
+			style = styImportant
+		}
+		text := style.Render(row("[ ]", t.Description, t.Project))
+		if t.Done {
+			// Colour only the tick: " [" + ✓ + "]" + rest of the row.
+			tick := styTick
+			if i == m.cursor {
+				tick = styTickSel
+			}
+			rest := row("[ ]", t.Description, t.Project)[len(" [ ]"):]
+			text = style.Render(" [") + tick.Render("✓") + style.Render("]"+rest)
 		}
 		lines = append(lines, text)
 	}
@@ -428,7 +439,7 @@ func (m *model) helpLines() []string {
 		helpLine("General", "q", "quit", "/", "search", "esc", "clear search", "enter", "exit search", "s/S", "sort column/direction"),
 		helpLine("Navigation", "j/↓", "cursor down", "k/↑", "cursor up", "PageUp", "prev page", "PageDown", "next page", "g", "go to top", "G", "go to bottom"),
 		helpLine("Filter", "a", "all (no filter)", "p", "projects", "o", "open only", "d", "done only"),
-		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "x", "delete", "A", "archive done"),
+		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "i", "important", "x", "delete", "A", "archive done"),
 	}
 }
 

@@ -16,6 +16,7 @@ type Task struct {
 	Description string     `json:"description"`
 	Project     string     `json:"project"`
 	Done        bool       `json:"done"`
+	Important   bool       `json:"important,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }

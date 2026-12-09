@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 func key(s string) tea.KeyMsg {
@@ -321,5 +322,99 @@ func TestFooterSpacing(t *testing.T) {
 		!strings.Contains(lines[n-5], "General") || !strings.Contains(lines[n-2], "Commands") ||
 		strings.TrimSpace(lines[n-1]) != "" {
 		t.Errorf("footer layout wrong:\n%s", strings.Join(lines[n-8:], "\n"))
+	}
+}
+
+func TestDoneTickIsGreen(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+	m := newTestModel(t, 120, 40) // task 2 is done, cursor on task 1
+	v := m.View()
+	green := "\x1b[38;2;163;225;181m✓"
+	if !strings.Contains(v, green) {
+		t.Error("done tick is not drawn in #A3E1B5")
+	}
+	if strings.Count(v, green) != 3 {
+		t.Errorf("want 3 green ticks (one per done task), got %d", strings.Count(v, green))
+	}
+	if strings.Contains(v, "38;2;163;225;181m[") || strings.Contains(v, "38;2;163;225;181m✓]") {
+		t.Error("only the tick should be green, not the brackets")
+	}
+	press(m, "j") // select the done task: tick turns dark green on white
+	if !strings.Contains(m.View(), "38;2;47;121;73") {
+		t.Error("selected done row should use the darker tick")
+	}
+	checkFrame(t, m, 120, 40)
+}
+
+func TestImportantPinnedAndStyled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.json")
+	store, _ := LoadStore(path, "")
+	for _, d := range []string{"alpha +A", "bravo +B", "charlie +A", "delta +A"} {
+		runAdd(store, []string{d})
+	}
+	m := newModel(store)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	order := func() string {
+		var s []string
+		for _, i := range m.visible {
+			s = append(s, m.store.Tasks[i].Description)
+		}
+		return strings.Join(s, ",")
+	}
+
+	press(m, "G", "i") // flag delta: it moves to the top and stays selected
+	if order() != "delta,alpha,bravo,charlie" || m.selected().Description != "delta" {
+		t.Fatalf("after flagging delta: %s (selected %s)", order(), m.selected().Description)
+	}
+	press(m, "j", "j", "i") // flag bravo: pinned tasks follow the sort order
+	if order() != "bravo,delta,alpha,charlie" {
+		t.Errorf("after flagging bravo: %s", order())
+	}
+
+	// Still pinned in a filtered list and in sorted order.
+	press(m, "p", " ", "enter") // project A only
+	if order() != "delta,alpha,charlie" {
+		t.Errorf("filtered: %s", order())
+	}
+	press(m, "a", "S") // reverse sort
+	if order() != "delta,bravo,charlie,alpha" {
+		t.Errorf("reversed: %s", order())
+	}
+
+	// Saved to disk.
+	reloaded, _ := LoadStore(path, "")
+	n := 0
+	for _, x := range reloaded.Tasks {
+		if x.Important {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d important tasks on disk, want 2", n)
+	}
+
+	// A completed important task loses its pin; un-completing restores it.
+	press(m, "S", "g") // back to normal order, cursor on bravo
+	press(m, " ")
+	if order() != "delta,alpha,bravo,charlie" {
+		t.Errorf("after completing bravo: %s", order())
+	}
+	press(m, " ") // cursor stayed on bravo: un-complete pins it again
+	if order() != "bravo,delta,alpha,charlie" {
+		t.Errorf("after un-completing bravo: %s", order())
+	}
+
+	// Bold and bright when not selected.
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+	press(m, "G")
+	for _, l := range strings.Split(m.View(), "\n") {
+		if strings.Contains(l, "delta") && !strings.Contains(l, "1;38;2;255;255;255m") {
+			t.Error("important row is not bold white")
+		}
+		if strings.Contains(l, "alpha") && strings.Contains(l, "1;38;2;255;255;255m") {
+			t.Error("normal row should not be bold white")
+		}
 	}
 }
