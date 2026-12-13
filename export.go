@@ -10,9 +10,9 @@ import (
 
 // exportMarkdown renders tasks (in the order shown) as a Markdown task list.
 // filters describes what the list was narrowed by, or is empty.
-func exportMarkdown(tasks []Task, total int, filters string, at time.Time) string {
+func exportMarkdown(title string, tasks []Task, total int, filters string, at time.Time) string {
 	var b strings.Builder
-	b.WriteString("# Tasks\n\n")
+	b.WriteString("# " + title + "\n\n")
 	fmt.Fprintf(&b, "Exported %s — %d of %d tasks", at.Format("2006-01-02 15:04"), len(tasks), total)
 	if filters != "" {
 		b.WriteString(" — " + filters)
@@ -82,13 +82,17 @@ func (m *model) runExport() {
 	for _, i := range m.visible {
 		tasks = append(tasks, m.store.Tasks[i])
 	}
-	md := exportMarkdown(tasks, len(m.store.Tasks), m.exportFilters(), now)
+	title, prefix := "Tasks", "tasks-"
+	if m.store.ReadOnly() {
+		title, prefix = "Archived tasks", "archive-"
+	}
+	md := exportMarkdown(title, tasks, len(m.store.Tasks), m.exportFilters(), now)
 
 	if err := os.MkdirAll(m.exportDir, 0o755); err != nil {
 		m.status = "Export failed: " + err.Error()
 		return
 	}
-	name := "tasks-" + now.Format("2006-01-02-150405") + ".md"
+	name := prefix + now.Format("2006-01-02-150405") + ".md"
 	path := filepath.Join(m.exportDir, name)
 	// O_EXCL: never overwrite an earlier export.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)

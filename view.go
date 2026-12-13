@@ -171,8 +171,12 @@ func (m *model) headerView() string {
 	bar := styBarOn.Render(strings.Repeat("█", filled)) +
 		styBarOff.Render(strings.Repeat("░", barWidth-filled))
 
+	title := fmt.Sprintf("%d%% Complete (%d/%d)", pct, done, total)
+	if m.store.ReadOnly() {
+		title = fmt.Sprintf("Archive: %d completed tasks (read-only)", total)
+	}
 	lines := []string{
-		" " + styHeader.Render(fmt.Sprintf("%d%% Complete (%d/%d)", pct, done, total)),
+		" " + styHeader.Render(title),
 		"",
 		" " + styText.Render("Progress: ") + bar + " " +
 			styText.Render(fmt.Sprintf("%d%%", pct)) +
@@ -439,8 +443,15 @@ func (m *model) helpLines() []string {
 		helpLine("General", "q", "quit", "/", "search", "esc", "clear search", "enter", "exit search", "s/S", "sort column/direction"),
 		helpLine("Navigation", "j/↓", "cursor down", "k/↑", "cursor up", "PageUp", "prev page", "PageDown", "next page", "g", "go to top", "G", "go to bottom"),
 		helpLine("Filter", "a", "all (no filter)", "p", "projects", "o", "open only", "d", "done only"),
-		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "i", "important", "x", "delete", "A", "archive done", "t", "export"),
+		m.commandsHelp(),
 	}
+}
+
+func (m *model) commandsHelp() string {
+	if m.store.ReadOnly() {
+		return helpLine("Commands", "t", "export")
+	}
+	return helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "i", "important", "x", "delete", "A", "archive done", "t", "export")
 }
 
 // ------------------------------------------------------------- helpers ---

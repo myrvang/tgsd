@@ -329,8 +329,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// archiveLocked lists the keys that change tasks; they are off in the archive.
+var archiveLocked = map[string]bool{" ": true, "n": true, "e": true, "enter": true, "x": true, "i": true, "A": true}
+
 func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 	page := m.listRows()
+	if m.store.ReadOnly() && archiveLocked[msg.String()] {
+		m.status = "The archive is read-only"
+		return nil
+	}
 	switch msg.String() {
 	case "q":
 		return tea.Quit

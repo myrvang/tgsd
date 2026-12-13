@@ -13,14 +13,15 @@ func main() {
 	doneFile := flag.String("done", "", "path to the archive JSON file (overrides done_file in the config)")
 	demo := flag.Bool("demo", false, "start with sample tasks; nothing is saved")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage:\n  gsd [flags]                 open the task manager\n  gsd [flags] add <task...>   add a task without opening it (+project, ! for important)\n\nflags:\n")
+		fmt.Fprintf(os.Stderr, "usage:\n  gsd [flags]                 open the task manager\n  gsd [flags] add <task...>   add a task without opening it (+project, ! for important)\n  gsd [flags] done            review archived tasks (read-only)\n\nflags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
 	args := flag.Args()
 	adding := len(args) > 0 && args[0] == "add"
-	if len(args) > 0 && !adding {
+	reviewing := len(args) > 0 && args[0] == "done"
+	if len(args) > 0 && !adding && !reviewing {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", args[0])
 		flag.Usage()
 		os.Exit(2)
@@ -31,6 +32,10 @@ func main() {
 	}
 	if adding && *demo {
 		fmt.Fprintln(os.Stderr, "add cannot be used with -demo")
+		os.Exit(2)
+	}
+	if reviewing && (len(args) > 1 || *demo) {
+		fmt.Fprintln(os.Stderr, "usage: gsd [-done file] done   (opens the archive read-only)")
 		os.Exit(2)
 	}
 
@@ -57,7 +62,11 @@ func main() {
 		if *doneFile != "" {
 			donePath = *doneFile
 		}
-		store, err = LoadStore(path, donePath)
+		if reviewing {
+			store, err = LoadArchive(donePath)
+		} else {
+			store, err = LoadStore(path, donePath)
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "cannot load tasks:", err)
 			os.Exit(1)

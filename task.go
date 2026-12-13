@@ -26,6 +26,7 @@ type Task struct {
 type Store struct {
 	path     string
 	donePath string // archive file for completed tasks
+	archive  bool   // path is the done file, opened read-only to review it
 
 	// Change tracking, so tasks added from the command line while the TUI is
 	// open are picked up rather than overwritten.
@@ -68,6 +69,36 @@ func fileModTime(path string) time.Time {
 	return time.Time{}
 }
 
+// LoadArchive opens the done file as a read-only store, so archived tasks
+// can be reviewed with the same list. Saving it never writes anything.
+func LoadArchive(path string) (*Store, error) {
+	s := &Store{path: path, archive: true, NextID: 1}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var file archiveFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, raw := range file.Tasks {
+		var t Task
+		if err := json.Unmarshal(raw, &t); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		s.Tasks = append(s.Tasks, t)
+	}
+	s.fixNextID()
+	s.modTime = fileModTime(path)
+	return s, nil
+}
+
+// ReadOnly reports whether this store shows the archive.
+func (s *Store) ReadOnly() bool { return s.archive }
+
 // Changed reports whether another process wrote the tasks file since this
 // store last read or wrote it.
 func (s *Store) Changed() bool {
@@ -76,7 +107,11 @@ func (s *Store) Changed() bool {
 
 // Reload replaces the in-memory tasks with the file's contents.
 func (s *Store) Reload() error {
-	fresh, err := LoadStore(s.path, s.donePath)
+	load := func() (*Store, error) { return LoadStore(s.path, s.donePath) }
+	if s.archive {
+		load = func() (*Store, error) { return LoadArchive(s.path) }
+	}
+	fresh, err := load()
 	if err != nil {
 		return err
 	}
@@ -112,7 +147,7 @@ func (s *Store) mergeExternal() error {
 
 // Save writes atomically: temp file in the same directory, then rename.
 func (s *Store) Save() error {
-	if s.path == "" {
+	if s.path == "" || s.archive {
 		return nil
 	}
 	if s.Changed() {
@@ -172,7 +207,7 @@ func (s *Store) Archive() (int, error) {
 			open = append(open, t)
 		}
 	}
-	if len(done) == 0 {
+	if len(done) == 0 || s.archive {
 		return 0, nil
 	}
 	if s.donePath != "" {
