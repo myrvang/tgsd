@@ -16,6 +16,8 @@ type Config struct {
 	TasksFile string
 	// DoneFile is where the archive command moves completed tasks.
 	DoneFile string
+	// ExportDir is where the export command (t) writes Markdown files.
+	ExportDir string
 }
 
 const defaultConfig = `# terminalGSD configuration
@@ -25,6 +27,9 @@ tasks_file = ~/.terminalgsd/tasks.json
 
 # Where the archive command (A) moves completed tasks.
 done_file = ~/.terminalgsd/done.json
+
+# Folder where the export command (t) saves the shown list as Markdown.
+export_dir = ~/.terminalgsd/export
 `
 
 func configPath(home string) string {
@@ -37,6 +42,10 @@ func defaultTasksFile(home string) string {
 
 func defaultDoneFile(home string) string {
 	return filepath.Join(home, ".terminalgsd", "done.json")
+}
+
+func defaultExportDir(home string) string {
+	return filepath.Join(home, ".terminalgsd", "export")
 }
 
 // loadConfig reads the config file, creating it with defaults when it does
@@ -74,6 +83,8 @@ func loadConfig(home string) (Config, error) {
 			cfg.TasksFile = value
 		case "done_file":
 			cfg.DoneFile = value
+		case "export_dir":
+			cfg.ExportDir = value
 		default:
 			return cfg, fmt.Errorf("%s:%d: unknown setting %q", path, n+1, key)
 		}
@@ -86,6 +97,10 @@ func loadConfig(home string) (Config, error) {
 	cfg.DoneFile = expandPath(cfg.DoneFile, home)
 	if cfg.DoneFile == "" {
 		cfg.DoneFile = defaultDoneFile(home)
+	}
+	cfg.ExportDir = expandPath(cfg.ExportDir, home)
+	if cfg.ExportDir == "" {
+		cfg.ExportDir = defaultExportDir(home)
 	}
 	return cfg, nil
 }

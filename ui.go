@@ -73,6 +73,9 @@ type model struct {
 	editID    int // 0 = new task
 
 	confirmArchive bool // modeConfirm is for archive rather than delete
+
+	exportDir string // where t writes Markdown exports; empty in demo mode
+	now       func() time.Time
 }
 
 func newModel(store *Store) *model {
@@ -393,6 +396,8 @@ func (m *model) updateList(msg tea.KeyMsg) tea.Cmd {
 			m.confirmArchive = false
 			m.mode = modeConfirm
 		}
+	case "t":
+		m.runExport()
 	case "i":
 		if t := m.selected(); t != nil {
 			t.Important = !t.Important

@@ -35,6 +35,7 @@ func main() {
 	}
 
 	var store *Store
+	exportDir := "" // none in demo mode: nothing is written
 	if *demo {
 		store = demoStore()
 	} else {
@@ -48,6 +49,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "cannot load config:", err)
 			os.Exit(1)
 		}
+		exportDir = cfg.ExportDir
 		path, donePath := cfg.TasksFile, cfg.DoneFile
 		if *file != "" {
 			path = *file
@@ -72,7 +74,9 @@ func main() {
 		return
 	}
 
-	if _, err := tea.NewProgram(newModel(store), tea.WithAltScreen()).Run(); err != nil {
+	m := newModel(store)
+	m.exportDir = exportDir
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -439,7 +439,7 @@ func (m *model) helpLines() []string {
 		helpLine("General", "q", "quit", "/", "search", "esc", "clear search", "enter", "exit search", "s/S", "sort column/direction"),
 		helpLine("Navigation", "j/↓", "cursor down", "k/↑", "cursor up", "PageUp", "prev page", "PageDown", "next page", "g", "go to top", "G", "go to bottom"),
 		helpLine("Filter", "a", "all (no filter)", "p", "projects", "o", "open only", "d", "done only"),
-		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "i", "important", "x", "delete", "A", "archive done"),
+		helpLine("Commands", "space", "toggle done", "n", "new", "e", "edit", "i", "important", "x", "delete", "A", "archive done", "t", "export"),
 	}
 }
 
